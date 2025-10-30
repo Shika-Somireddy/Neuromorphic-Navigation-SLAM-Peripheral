@@ -22,41 +22,45 @@ async def test_neuro_nav_slam(dut):
     # Reset
     await tqv.reset()
 
-    # Write spike packet: direction = east (2'b00), weight = 0x0020 ===
-    spike = 0x00000020  # bits [17:16] = 00 (east), bits [15:0] = 0x0020
-    await tqv.write_word_reg(0, spike)
+    # === Test 1: Move East ===
+    spike_east = 0x00000020  # dir=00, weight=0x20
+    await tqv.write_word_reg(0, spike_east)
 
     # Enable movement
     await tqv.write_word_reg(4, 0x00000001)
 
-    # Wait for update
     await ClockCycles(dut.clk, 3)
 
-    # Read position output
     pos = await tqv.read_word_reg(8)
-    assert pos == 0x00300020, f"Expected pos_y=0x30, pos_x=0x20, got {hex(pos)}"
+    # Expected: pos_x=0x20, pos_y=0x0
+    assert pos == 0x00000020, f"Expected 0x20, got {hex(pos)}"
 
-    # Check output mapping (lower 4 bits of pos_y and pos_x)
-    assert dut.uo_out.value == 0x20, f"Expected uo_out=0x20, got {hex(dut.uo_out.value)}"
+    # Check uo_out (low nibbles): {0, 0}
+    assert dut.uo_out.value == 0x00, f"Expected uo_out=0x00, got {hex(dut.uo_out.value)}"
 
-    # Move north
-    spike_north = (1 << 16) | 0x0030  # direction = 2'b01, weight = 0x0030
+    # === Test 2: Move North ===
+    spike_north = (1 << 16) | 0x0030  # dir=01, weight=0x30
     await tqv.write_word_reg(0, spike_north)
     await ClockCycles(dut.clk, 3)
 
     pos = await tqv.read_word_reg(8)
+    # Expected: pos_x=0x20, pos_y=0x30 → {0x30, 0x20}
     assert pos == 0x00300020, f"Expected pos_y=0x30, pos_x=0x20, got {hex(pos)}"
 
-    # Trigger interrupt by exceeding threshold 
+    # Check uo_out: {pos_y[3:0]=0, pos_x[3:0]=0}
+    assert dut.uo_out.value == 0x00, f"Expected uo_out=0x00, got {hex(dut.uo_out.value)}"
+
+    # === Test 3: Trigger interrupt ===
     spike_big = (0 << 16) | 0xFFFF  # move east by 0xFFFF
     await tqv.write_word_reg(0, spike_big)
     await ClockCycles(dut.clk, 3)
 
     assert await tqv.is_interrupt_asserted(), "Interrupt should be asserted"
 
-    # Clear interrupt 
-    await tqv.write_byte_reg(0x10, 0x01)
+    # === Test 4: Clear interrupt ===
+    await tqv.write_word_reg(0x10, 0x00000001)  # must be word write
     await ClockCycles(dut.clk, 2)
+
     assert not await tqv.is_interrupt_asserted(), "Interrupt should be cleared"
 
     dut._log.info("Neuromorphic SLAM test completed successfully")
